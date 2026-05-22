@@ -46,7 +46,21 @@ export const handleServerAction = async ({
   const methodUpper = method.toUpperCase()
   const url = new URL(request.url)
 
-  const action = await getServerFnById(serverFnId, { origin: 'client' })
+  let action
+  try {
+    action = await getServerFnById(serverFnId, { origin: 'client' })
+  } catch (error: any) {
+    // A request for a server function id that doesn't exist in the manifest
+    // (e.g. an old/stale id that lingers in a CDN/bot cache after the build
+    // changed) is a missing resource, not a server error. Respond with a 404
+    // instead of letting the resolver error bubble up as an unhandled 500.
+    if (isServerFnInfoNotFoundError(error)) {
+      return new Response(`Server function not found: ${serverFnId}`, {
+        status: 404,
+      })
+    }
+    throw error
+  }
 
   // Early method check: reject mismatched HTTP methods before parsing
   // the request payload (FormData, JSON, query string, etc.)
@@ -428,4 +442,14 @@ function isNotFoundResponse(error: any) {
       ...(headers || {}),
     },
   })
+}
+
+// Matches the error thrown by the generated server-fn resolver when the
+// requested id is missing from the manifest. Kept in sync with the message in
+// `start-plugin-core`'s `getServerFnById` resolver.
+function isServerFnInfoNotFoundError(error: unknown): boolean {
+  return (
+    error instanceof Error &&
+    error.message.startsWith('Server function info not found')
+  )
 }
